@@ -102,11 +102,11 @@
         <label><input type="radio" name="mode" value="single"><b>シングルチャンス</b><span>1着のみランプが点滅</span></label>
         <label><input type="radio" name="mode" value="double"><b>ダブルチャンス（2着判定）</b><span>1着が点滅、2着が点灯。2位まで押下順を表示</span></label>
         <label><input type="radio" name="mode" value="all"><b>全順位判定</b><span>押した順番をすべて記憶。誤答ボタンのたびに点滅が繰り上がる</span></label>
-        <label><input type="radio" name="mode" value="endless"><b>エンドレスチャンス</b><span>誤答で解答権が次の順位へスライド。誤答者も押し直して列の最後に並べる</span></label>
+        <label><input type="radio" name="mode" value="endless"><b>エンドレスチャンス</b><span>誤答で解答権が次の順位へスライド。誤答者はその問題では解答権なし</span></label>
       </div>
 
       <h3>誤答したとき</h3>
-      <label class="row"><input type="checkbox" id="set-relock"> 誤答者は同じ問題で押し直せない<small>（エンドレスチャンスでは常に押し直し可）</small></label>
+      <label class="row"><input type="checkbox" id="set-relock"> 誤答者は同じ問題で押し直せない<small>（エンドレスチャンスでは常に押し直し不可）</small></label>
 
       <h3>時間差ハンデ</h3>
       <p class="hint">チェックした子機は、押してから指定秒数だけ遅れて認識されます。</p>

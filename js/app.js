@@ -252,7 +252,7 @@
 
     function cap() { return CAPACITY[st.mode]; }
     function active() { return R.entries.slice(R.cursor); }
-    function canRepress() { return st.mode === 'endless' || !st.relock; }
+    function canRepress() { return st.mode !== 'endless' && !st.relock; }
     function excludedIds() {
       if (canRepress()) return [];
       var out = [];
