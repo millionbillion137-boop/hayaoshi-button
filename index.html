@@ -80,7 +80,10 @@
       <span class="conn-dot" id="child-conn"></span>
       <span class="room-code small" id="child-room"></span>
     </div>
-    <div class="child-name" id="child-name"></div>
+    <div class="top-actions">
+      <div class="child-name" id="child-name"></div>
+      <button id="btn-leave" class="pill">退出</button>
+    </div>
   </header>
   <div class="child-status" id="child-status">接続中…</div>
   <div class="child-stage">
@@ -124,16 +127,18 @@
           <option value="600">600ミリ秒（回線が遅い時）</option>
         </select>
       </label>
-      <p class="hint">各子機の時計を親機に合わせ、「押した瞬間の時刻」で順位を決めます。猶予の間に届いた、より早い押下は順位を入れ替えます。</p>
+      <p class="hint">各子機の時計を親機に合わせ、「押した瞬間の時刻」で順位を決めます。猶予の間に届いた、より早い押下は順位を入れ替えます。遅い回線の子機がいるときは、その遅れに合わせて猶予が自動で延びます（最大2秒）。</p>
 
-      <h3>通信サーバー</h3>
-      <select id="set-broker"></select>
-      <p class="hint">つながりにくい時に切り替えてください。切り替えると子機は招待QRから入り直しが必要です。</p>
+      <h3>通信</h3>
+      <p class="hint" id="net-info"></p>
+      <p class="hint">複数の公開サーバーに同時接続し、どれか1つでも届けば同期します。</p>
 
       <h3>子機の管理</h3>
       <ul class="manage-list" id="manage-list"></ul>
 
-      <button class="danger" id="btn-leave-host">親機をやめてトップへ戻る</button>
+      <h3>ルーム</h3>
+      <button class="danger" id="btn-delete-room">このルームを削除</button>
+      <p class="hint">子機はすべて退出になり、トップ画面に戻ります。</p>
     </div>
   </div>
 </div>

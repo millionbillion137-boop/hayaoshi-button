@@ -25,7 +25,7 @@
   var CAPACITY = { single: 1, double: 2, all: Infinity, endless: Infinity };
 
   var params = new URLSearchParams(location.search);
-  // テスト用: ?broker=ws://localhost:8888 で任意のブローカーを使う
+  // テスト用: ?broker=ws://localhost:8888[,ws://...] で任意のブローカーを使う
   var brokerOverride = params.get('broker');
 
   var perfBase = Date.now() - performance.now();
@@ -42,7 +42,11 @@
   function load(k, d) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
   function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
   function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
-  function brokerUrl(idx) { return brokerOverride || (BROKERS[idx] || BROKERS[0]).url; }
+  // すべてのブローカーに同時接続する。どれか1つでも親機と子機の両方から届けば通信できる
+  function brokerUrls() {
+    if (brokerOverride) return brokerOverride.split(',');
+    return BROKERS.map(function (b) { return b.url; });
+  }
 
   var toastTimer;
   function toast(msg) {
@@ -183,7 +187,7 @@
       self.connected = true;
       client.subscribe(self.subs, { qos: 0 });
       self.onStatus(true);
-      if (opts.onConnect) opts.onConnect();
+      if (opts.onConnect) opts.onConnect(self);
     });
     client.on('close', function () { if (self.connected) { self.connected = false; self.onStatus(false); } });
     client.on('offline', function () { self.connected = false; self.onStatus(false); });
@@ -191,7 +195,7 @@
     client.on('message', function (topic, payload) {
       var obj;
       try { obj = JSON.parse(payload.toString()); } catch (e) { return; }
-      self.onMessage(obj, 'mqtt', topic);
+      self.onMessage(obj, 'mqtt', self);
     });
   }
   Link.prototype.publish = function (topic, obj, retain) {
@@ -204,6 +208,30 @@
     if (!this.client.connected && !this.client.reconnecting) this.client.reconnect();
   };
   Link.prototype.end = function () { if (this.client) this.client.end(true); this.client = null; };
+
+  // 複数ブローカーへの同時接続。送信は接続中の全経路へ、受信側は ID で重複を捨てる
+  function MultiLink(opts) {
+    var self = this;
+    this.links = opts.urls.map(function (url) {
+      return new Link({
+        url: url, subs: opts.subs, will: opts.will,
+        onConnect: opts.onConnect,
+        onStatus: function () { (opts.onStatus || function () {})(self.connected); },
+        onMessage: opts.onMessage
+      });
+    });
+  }
+  Object.defineProperty(MultiLink.prototype, 'connected', {
+    get: function () { return this.count() > 0; }
+  });
+  MultiLink.prototype.count = function () {
+    return this.links.filter(function (l) { return l.connected; }).length;
+  };
+  MultiLink.prototype.publish = function (topic, obj, retain) {
+    this.links.forEach(function (l) { if (l.connected) l.publish(topic, obj, retain); });
+  };
+  MultiLink.prototype.kick = function () { this.links.forEach(function (l) { l.kick(); }); };
+  MultiLink.prototype.end = function () { this.links.forEach(function (l) { l.end(); }); };
 
   function waitIce(pc, ms) {
     return new Promise(function (resolve) {
@@ -235,11 +263,11 @@
   var Host = (function () {
     var KEY = 'hayaoshi-host';
     var st, link, base, peers = {}, timers = [], hs = uid(6), ver = 0, sfxN = 0;
-    var seenPid = {}, flash = null, lastSeen = {};
+    var seenPid = {}, flash = null, lastSeen = {}, seenOffer = {}, lat = {}, left = {};
 
     function defaults() {
       return {
-        room: uid(6), broker: 0,
+        room: uid(6),
         mode: 'single', relock: true, childSound: true, window: 300,
         handicap: {}, // id -> 秒（未指定は無し）
         players: {}   // id -> { name, joined }
@@ -259,9 +287,15 @@
       for (var i = 0; i < R.cursor; i++) if (R.entries[i].status === 'wrong') out.push(R.entries[i].id);
       return out;
     }
+    // 判定猶予: 設定値か、いちばん遅い子機の片道遅延のうち大きいほう（最大2秒）
+    function win() {
+      var w = st.window, t = now();
+      for (var id in lat) if (st.players[id] && lastSeen[id] && t - lastSeen[id] < 12000) w = Math.max(w, lat[id] + 80);
+      return Math.min(w, 2000);
+    }
     function isLocked() {
       var a = active();
-      return a.length >= cap() && (R.fullSince === null || now() - R.fullSince > st.window);
+      return a.length >= cap() && (R.fullSince === null || now() - R.fullSince > win());
     }
 
     function start() {
@@ -283,21 +317,23 @@
     function connect() {
       if (link) link.end();
       setConn('bad');
-      link = new Link({
-        url: brokerUrl(st.broker),
+      link = new MultiLink({
+        urls: brokerUrls(),
         subs: [base + '/up'],
         onConnect: function () { publishState(); },
         onStatus: function (ok) { setConn(ok ? 'ok' : 'bad'); },
-        onMessage: function (m, via) { handle(m, via); }
+        onMessage: function (m, via, src) { handle(m, via, src); }
       });
     }
     function setConn(c) { $('host-conn').className = 'conn-dot ' + c; }
 
-    function handle(m, via, dc) {
+    // src: 届いた経路（DataChannel か、個別のブローカー接続）
+    function handle(m, via, src) {
       if (!m || !m.id) return;
       var id = m.id;
       lastSeen[id] = now();
-      if (m.t === 'hello' || m.t === 'ping') {
+      if (m.t === 'hello') delete left[id];
+      if ((m.t === 'hello' || m.t === 'ping') && !left[id]) {
         var p = st.players[id];
         var name = (m.name || '').slice(0, 12) || '子機';
         if (!p) { st.players[id] = { name: name, joined: Date.now() }; persist(); render(); publishState(); }
@@ -305,12 +341,24 @@
       }
       if (m.t === 'hello') { sendTo(id, stateMsg()); }
       else if (m.t === 'ping') {
+        if (typeof m.lat === 'number') lat[id] = Math.min(m.lat, 2000);
         var pong = { t: 'pong', to: id, c0: m.c0, h: now() };
-        if (via === 'dc') dcSend(dc, pong);
-        else link.publish(base + '/to/' + id, pong);
+        if (via === 'dc') dcSend(src, pong);
+        else src.publish(base + '/to/' + id, pong);
       }
       else if (m.t === 'press') press(m);
-      else if (m.t === 'rtc-offer') rtcAnswer(id, m.sdp);
+      else if (m.t === 'rtc-offer') {
+        if (seenOffer[m.oid]) return;
+        seenOffer[m.oid] = 1;
+        rtcAnswer(id, m.sdp);
+      }
+      else if (m.t === 'leave') {
+        if (!st.players[id]) return;
+        left[id] = 1;
+        delete st.players[id]; delete st.handicap[id];
+        persist(); render(); publishState();
+        toast(m.name ? m.name + ' が退出しました' : '子機が退出しました');
+      }
     }
 
     // ---- 押下処理
@@ -346,7 +394,7 @@
       var a = active(), c = cap(), t = now();
       if (a.length >= c) {
         var last = a[a.length - 1];
-        var inWindow = R.fullSince !== null && t - R.fullSince <= st.window;
+        var inWindow = R.fullSince !== null && t - R.fullSince <= win();
         if (!(inWindow && e.eff < last.eff)) return;
         R.entries.pop(); // 枠からはみ出す最後尾を外す
       }
@@ -357,7 +405,7 @@
       if (active().length >= c && R.fullSince === null) R.fullSince = t;
       if (j === R.cursor) Sound.play('pin');
       if (R.fullSince !== null) {
-        timers.push(setTimeout(function () { publishState(); }, st.window + 20));
+        timers.push(setTimeout(function () { publishState(); }, win() + 20));
       }
       publishState(); render();
     }
@@ -376,7 +424,7 @@
       flash = { id: a[0].id, kind: 'wrong', at: Date.now() };
       a[0].status = 'wrong';
       R.cursor++;
-      R.fullSince = active().length >= cap() ? now() - st.window - 1 : null;
+      R.fullSince = active().length >= cap() ? now() - win() - 1 : null;
       publishState(); render();
     }
     function silentReset() { flash = null; resetRound(); }
@@ -505,17 +553,20 @@
         if (navigator.clipboard) navigator.clipboard.writeText(u.value).then(function () { toast('コピーしました'); }, function () { u.select(); });
         else { u.select(); document.execCommand('copy'); toast('コピーしました'); }
       };
-      $('btn-leave-host').onclick = function () {
-        if (!confirm('親機をやめますか？（このルームは閉じます）')) return;
-        link.publish(base + '/state', { t: 'state', hs: hs, v: ++ver, closed: true }, true);
+      $('btn-delete-room').onclick = function () {
+        if (!confirm('ルーム ' + st.room + ' を削除しますか？\n参加中の子機はすべて退出になります。')) return;
+        var bye = { t: 'state', hs: hs, v: ++ver, closed: true };
+        link.publish(base + '/state', bye, true);
+        link.publish(base + '/down', bye);
+        for (var id in peers) dcSend(peers[id].dc, bye);
         localStorage.removeItem(KEY);
         localStorage.removeItem('hayaoshi-role');
-        setTimeout(function () { location.href = location.pathname; }, 300);
+        toast('ルームを削除しました');
+        setTimeout(function () { link.end(); location.href = location.pathname; }, 800);
       };
     }
     function inviteUrl() {
       var u = location.origin + location.pathname + '?join=' + st.room;
-      if (st.broker) u += '&b=' + st.broker;
       if (brokerOverride) u += '&broker=' + encodeURIComponent(brokerOverride);
       return u;
     }
@@ -539,13 +590,7 @@
       $('set-childsound').onchange = function () { st.childSound = this.checked; changed(); };
       $('set-window').value = String(st.window);
       $('set-window').onchange = function () { st.window = +this.value; changed(); };
-      var bs = $('set-broker');
-      bs.innerHTML = BROKERS.map(function (b, i) { return '<option value="' + i + '">' + esc(b.name) + '</option>'; }).join('');
-      bs.value = String(st.broker);
-      bs.onchange = function () {
-        st.broker = +this.value; persist(); connect();
-        toast('サーバーを切り替えました。子機は招待QRから入り直してください');
-      };
+      $('net-info').textContent = '接続中のサーバー: ' + link.count() + ' / ' + link.links.length;
       renderSettingsLists();
       openModal('settings-modal');
     }
@@ -593,25 +638,26 @@
 
   // ------------------------------------------------------------------ 子機
   var Child = (function () {
-    var me, room, broker, link, base, hostState = null, lastHostMsg = 0;
+    var me, room, link, base, hostState = null, lastHostMsg = 0;
     var offset = null, samples = [], pc = null, dc = null, rtcTimer = null;
-    var queue = [], lastPressRound = -1, lastPressAt = 0, sfxSeen = {}, flashSeen = '';
+    var queue = [], pongSeen = {}, lastPressRound = -1, lastPressAt = 0, sfxSeen = {}, flashSeen = '';
 
-    function start(code, nm, b) {
-      room = code; broker = b || 0;
+    function start(code, nm) {
+      room = code;
       me = load('hayaoshi-me', null);
       if (!me) { me = { id: uid(10) }; }
       me.name = nm || me.name || '子機';
       save('hayaoshi-me', me);
-      save('hayaoshi-role', { role: 'child', room: room, broker: broker });
+      save('hayaoshi-role', { role: 'child', room: room });
       base = PROTO + room;
       show('child');
       $('child-room').textContent = room;
       $('child-name').textContent = me.name;
       onPress($('press-btn'), press);
+      $('btn-leave').onclick = leave;
       connect();
       setInterval(tick, 1000);
-      setInterval(ping, 4000);
+      setInterval(ping, 2500);
       onResume(function () {
         if (link) link.kick();
         burstPing();
@@ -622,8 +668,8 @@
     }
 
     function connect() {
-      link = new Link({
-        url: brokerUrl(broker),
+      link = new MultiLink({
+        urls: brokerUrls(),
         subs: [base + '/state', base + '/down', base + '/to/' + me.id],
         onConnect: function () {
           send({ t: 'hello', id: me.id, name: me.name });
@@ -637,6 +683,7 @@
     }
 
     function send(m) {
+      if (leaving && m.t !== 'leave') return false;
       var ok = dcSend(dc, m);
       if (link && link.connected) { link.publish(base + '/up', m); ok = true; }
       return ok;
@@ -646,7 +693,7 @@
       if (!m || !m.t) return;
       lastHostMsg = now();
       if (m.t === 'state') {
-        if (m.closed) { hostState = null; $('child-status').textContent = '親機がルームを閉じました'; return; }
+        if (m.closed) { roomClosed(); return; }
         // 古い状態（P2P と MQTT の両方から届く）を捨てる
         if (hostState && hostState.hs === m.hs && m.v <= hostState.v) return;
         if (hostState && hostState.hs !== m.hs) { offset = null; samples = []; burstPing(); }
@@ -659,12 +706,19 @@
         if (m.names && !m.names[me.id] && link.connected) send({ t: 'hello', id: me.id, name: me.name });
         render();
       } else if (m.t === 'pong') {
-        var c1 = now(), rtt = c1 - m.c0;
-        samples.push({ rtt: rtt, off: m.h - (m.c0 + c1) / 2, via: via });
-        if (samples.length > 12) samples.shift();
-        var best = samples[0];
-        for (var i = 1; i < samples.length; i++) if (samples[i].rtt < best.rtt) best = samples[i];
-        offset = best.off;
+        var c1 = now();
+        if (pongSeen[m.c0 + ':' + m.h]) return;
+        pongSeen[m.c0 + ':' + m.h] = 1;
+        // 行き(c0→h)と帰り(h→c1)をそれぞれ最速だった回で見積もる。
+        // 回線の揺らぎで行きと帰りの遅れが偏っても、時計合わせがずれにくい
+        samples.push({ rtt: c1 - m.c0, up: m.h - m.c0, down: m.h - c1, at: c1 });
+        while (samples.length > 45 || (samples.length && c1 - samples[0].at > 180000)) samples.shift();
+        var minUp = Infinity, maxDown = -Infinity;
+        for (var i = 0; i < samples.length; i++) {
+          if (samples[i].up < minUp) minUp = samples[i].up;
+          if (samples[i].down > maxDown) maxDown = samples[i].down;
+        }
+        offset = (minUp + maxDown) / 2;
         render();
       } else if (m.t === 'sfx') {
         if (sfxSeen[m.n]) return;
@@ -675,13 +729,34 @@
           pc.setRemoteDescription({ type: 'answer', sdp: m.sdp }).catch(function () {});
         }
       } else if (m.t === 'kicked') {
-        toast('親機から削除されました');
-        localStorage.removeItem('hayaoshi-role');
-        setTimeout(function () { location.href = location.pathname; }, 1500);
+        goHome('親機から削除されました');
       }
     }
 
-    function ping() { send({ t: 'ping', id: me.id, name: me.name, c0: now() }); }
+    var leaving = false;
+    function goHome(msg) {
+      if (leaving) return;
+      leaving = true;
+      localStorage.removeItem('hayaoshi-role');
+      $('child-status').textContent = msg;
+      toast(msg);
+      setTimeout(function () { link.end(); if (pc) pc.close(); location.href = location.pathname; }, 1500);
+    }
+    function roomClosed() { hostState = null; goHome('親機がルームを削除しました'); }
+    function leave() {
+      if (!confirm('ルーム ' + room + ' から退出しますか？')) return;
+      var m = { t: 'leave', id: me.id, name: me.name };
+      goHome('退出しました');
+      send(m);
+      setTimeout(function () { send(m); }, 150);
+    }
+
+    // lat: 最近の片道遅延の最大値。親機はこれに合わせて判定猶予を延ばす
+    function ping() {
+      var recent = samples.slice(-8), l = 0;
+      for (var i = 0; i < recent.length; i++) l = Math.max(l, recent[i].rtt / 2);
+      send({ t: 'ping', id: me.id, name: me.name, c0: now(), lat: recent.length ? Math.round(l) : undefined });
+    }
     function burstPing() {
       for (var i = 0; i < 5; i++) setTimeout(ping, i * 150);
     }
@@ -760,7 +835,7 @@
         .then(function () { return waitIce(myPc, 2000); })
         .then(function () {
           if (myPc !== pc) return;
-          send({ t: 'rtc-offer', id: me.id, sdp: myPc.localDescription.sdp });
+          send({ t: 'rtc-offer', id: me.id, oid: uid(8), sdp: myPc.localDescription.sdp });
         }).catch(function () {});
       // 応答が来なければ（別ネットワーク等）しばらくして再挑戦。MQTT 経路は動き続ける
       rtcTimer = setTimeout(function () { if (!dc || dc.readyState !== 'open') retryRtc(); }, 10000);
@@ -879,13 +954,12 @@
     var role = load('hayaoshi-role', null);
     if (join) {
       join = join.toUpperCase();
-      var b = +params.get('b') || 0;
       var me = load('hayaoshi-me', null);
       $('join-code').value = join;
       if (me && me.name) $('join-name').value = me.name;
       // 同じルームへの再訪問ならそのまま入る
       if (role && role.role === 'child' && role.room === join && me && me.name) {
-        needTap(function () { Child.start(join, me.name, b); });
+        needTap(function () { Child.start(join, me.name); });
         return;
       }
       $('join-name').focus();
@@ -894,7 +968,7 @@
       return;
     } else if (role && role.role === 'child' && role.room) {
       var me2 = load('hayaoshi-me', null);
-      if (me2 && me2.name) { needTap(function () { Child.start(role.room, me2.name, role.broker); }); return; }
+      if (me2 && me2.name) { needTap(function () { Child.start(role.room, me2.name); }); return; }
     }
     $('btn-be-host').onclick = function () {
       Sound.unlock(); requestWake();
@@ -907,7 +981,7 @@
       if (!/^[A-Z0-9]{4,8}$/.test(code)) { toast('ルームコードを入力してください'); return; }
       if (!nm) { toast('名前を入力してください'); return; }
       Sound.unlock(); requestWake();
-      Child.start(code, nm, +params.get('b') || 0);
+      Child.start(code, nm);
     };
     var me3 = load('hayaoshi-me', null);
     if (me3 && me3.name && !$('join-name').value) $('join-name').value = me3.name;
