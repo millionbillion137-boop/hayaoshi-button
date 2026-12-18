@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#111318">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="早押し">
+<meta name="format-detection" content="telephone=no">
+<title>早押しボタン</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<!-- ===== 役割選択 ===== -->
+<section id="screen-home" class="screen active">
+  <div class="home-wrap">
+    <h1 class="logo"><span class="logo-dot"></span>早押しボタン</h1>
+    <button id="btn-be-host" class="big-choice host-choice">
+      <span class="choice-title">親機になる</span>
+      <span class="choice-sub">司会・判定する端末（1台）</span>
+    </button>
+    <div class="join-box">
+      <div class="choice-title">子機で参加</div>
+      <label>ルームコード<input id="join-code" inputmode="latin" autocomplete="off" autocapitalize="characters" maxlength="6" placeholder="例: K7P2QM"></label>
+      <label>名前<input id="join-name" maxlength="12" placeholder="例: 1番 / たろう"></label>
+      <button id="btn-join" class="primary">参加する</button>
+    </div>
+    <p class="home-note">親機の「招待」からQRコードを読み取ると、すぐ参加できます。</p>
+  </div>
+</section>
+
+<!-- ===== 親機 ===== -->
+<section id="screen-host" class="screen">
+  <header class="topbar">
+    <div class="room">
+      <span class="conn-dot" id="host-conn"></span>
+      <span class="room-label">ルーム</span>
+      <span class="room-code" id="host-room"></span>
+    </div>
+    <div class="top-actions">
+      <button id="btn-invite" class="pill">招待</button>
+      <button id="btn-settings" class="icon-btn" aria-label="設定">
+        <svg viewBox="0 0 24 24" width="26" height="26"><path fill="currentColor" d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6a.5.5 0 0 0 .1-.6l-2-3.5a.5.5 0 0 0-.6-.2l-2.5 1a7.4 7.4 0 0 0-1.7-1L14.4 2.4a.5.5 0 0 0-.5-.4h-4a.5.5 0 0 0-.5.4L9 5.1a7.4 7.4 0 0 0-1.7 1l-2.5-1a.5.5 0 0 0-.6.2l-2 3.5a.5.5 0 0 0 .1.6L4.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6a.5.5 0 0 0-.1.6l2 3.5c.1.2.4.3.6.2l2.5-1c.5.4 1.1.7 1.7 1l.4 2.7c0 .2.2.4.5.4h4c.2 0 .4-.2.5-.4l.4-2.7c.6-.3 1.2-.6 1.7-1l2.5 1c.2.1.5 0 .6-.2l2-3.5a.5.5 0 0 0-.1-.6L19.4 13zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg>
+      </button>
+    </div>
+  </header>
+  <div class="host-mode" id="host-mode-label"></div>
+  <div class="host-body">
+    <ol class="rank-list" id="rank-list"></ol>
+    <div class="players-box">
+      <div class="players-title">子機 <span id="player-count">0</span>台</div>
+      <ul class="players" id="players"></ul>
+    </div>
+  </div>
+  <div class="host-controls">
+    <div class="knob-wrap">
+      <div class="knob" id="knob" role="slider" aria-label="音量" aria-valuemin="0" aria-valuemax="100" tabindex="0">
+        <div class="knob-mark"></div>
+      </div>
+      <div class="knob-label">音量 <span id="vol-val"></span></div>
+    </div>
+    <div class="judge-buttons">
+      <button class="judge red" id="btn-correct"><span>正解</span><small>ピンポン＋リセット</small></button>
+      <button class="judge blue" id="btn-wrong"><span>誤答</span><small>ブー＋次の解答権</small></button>
+      <button class="judge black" id="btn-reset"><span>リセット</span><small>音無し</small></button>
+    </div>
+  </div>
+</section>
+
+<!-- ===== 子機 ===== -->
+<section id="screen-child" class="screen">
+  <header class="topbar">
+    <div class="room">
+      <span class="conn-dot" id="child-conn"></span>
+      <span class="room-code small" id="child-room"></span>
+    </div>
+    <div class="child-name" id="child-name"></div>
+  </header>
+  <div class="child-status" id="child-status">接続中…</div>
+  <div class="child-stage">
+    <div class="lamp" id="lamp">
+      <div class="lamp-rank" id="lamp-rank"></div>
+    </div>
+    <button class="press-btn" id="press-btn" aria-label="早押しボタン"></button>
+  </div>
+  <div class="child-foot" id="child-foot"></div>
+</section>
+
+<!-- ===== 設定（親機のみ） ===== -->
+<div class="modal" id="settings-modal" hidden>
+  <div class="sheet">
+    <div class="sheet-head"><h2>設定</h2><button class="icon-btn close" data-close>✕</button></div>
+    <div class="sheet-body">
+      <h3>判定モード</h3>
+      <div class="mode-options" id="mode-options">
+        <label><input type="radio" name="mode" value="single"><b>シングルチャンス</b><span>1着のみランプが点滅</span></label>
+        <label><input type="radio" name="mode" value="double"><b>ダブルチャンス（2着判定）</b><span>1着が点滅、2着が点灯。2位まで押下順を表示</span></label>
+        <label><input type="radio" name="mode" value="all"><b>全順位判定</b><span>押した順番をすべて記憶。誤答ボタンのたびに点滅が繰り上がる</span></label>
+        <label><input type="radio" name="mode" value="endless"><b>エンドレスチャンス</b><span>誤答で解答権が次の順位へスライド。誤答者も押し直して列の最後に並べる</span></label>
+      </div>
+
+      <h3>誤答したとき</h3>
+      <label class="row"><input type="checkbox" id="set-relock"> 誤答者は同じ問題で押し直せない<small>（エンドレスチャンスでは常に押し直し可）</small></label>
+
+      <h3>時間差ハンデ</h3>
+      <p class="hint">チェックした子機は、押してから指定秒数だけ遅れて認識されます。</p>
+      <ul class="handicap-list" id="handicap-list"></ul>
+
+      <h3>音</h3>
+      <label class="row"><input type="checkbox" id="set-childsound"> 子機でも正解・誤答の音を鳴らす</label>
+
+      <h3>判定の精度</h3>
+      <label class="row">同時押しの判定猶予
+        <select id="set-window">
+          <option value="0">0ミリ秒（到着順に近い）</option>
+          <option value="150">150ミリ秒</option>
+          <option value="300">300ミリ秒（標準）</option>
+          <option value="600">600ミリ秒（回線が遅い時）</option>
+        </select>
+      </label>
+      <p class="hint">各子機の時計を親機に合わせ、「押した瞬間の時刻」で順位を決めます。猶予の間に届いた、より早い押下は順位を入れ替えます。</p>
+
+      <h3>通信サーバー</h3>
+      <select id="set-broker"></select>
+      <p class="hint">つながりにくい時に切り替えてください。切り替えると子機は招待QRから入り直しが必要です。</p>
+
+      <h3>子機の管理</h3>
+      <ul class="manage-list" id="manage-list"></ul>
+
+      <button class="danger" id="btn-leave-host">親機をやめてトップへ戻る</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== 招待 ===== -->
+<div class="modal" id="invite-modal" hidden>
+  <div class="sheet small">
+    <div class="sheet-head"><h2>子機を招待</h2><button class="icon-btn close" data-close>✕</button></div>
+    <div class="sheet-body center">
+      <div id="qr"></div>
+      <div class="invite-code" id="invite-code"></div>
+      <input class="invite-url" id="invite-url" readonly>
+      <button class="primary" id="btn-copy">リンクをコピー</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== 音を有効化（iOS対策） ===== -->
+<div class="tap-overlay" id="tap-overlay" hidden>
+  <div>画面をタップして開始<br><small>音を鳴らすために必要です</small></div>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+
+<script src="js/vendor/mqtt.min.js"></script>
+<script src="js/vendor/qrcode.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
